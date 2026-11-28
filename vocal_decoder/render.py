@@ -1,5 +1,8 @@
 """Restore a track from SonicMaster's predicted latents and the degraded mix.
 
+To produce latents.npz from a recording and its repair prompt, run
+python -m vocal_decoder.predict_latents --help.
+
 Example (use the VAE directory and learned adapter from your training run):
   python -m vocal_decoder.render --mix X.flac --latents latents.npz \
       --vae path/to/vae --adapter adapter.safetensors --labels dark \
