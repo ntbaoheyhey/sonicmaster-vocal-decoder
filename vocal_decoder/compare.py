@@ -6,6 +6,7 @@ then songs before calling matched_vocal_distance on the aggregate curves.
 """
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -21,15 +22,49 @@ def blend(degraded, restored, ratio):
     return ((1 - ratio) * restored + ratio * degraded).astype(np.float32)
 
 
-def vocal_distance(candidate, reference):
-    """Symmetric normalized RMSE. Zero means the two waveforms coincide."""
+def _aligned_energies(candidate, reference):
     a, b = np.asarray(candidate, dtype=np.float64), np.asarray(reference, dtype=np.float64)
     if a.shape != b.shape or not a.size or not np.isfinite(a).all() or not np.isfinite(b).all():
         raise ValueError("Use two finite, nonempty, aligned stems of the same shape")
-    ea, eb = np.mean(a * a), np.mean(b * b)
+    return a, b, np.mean(a * a), np.mean(b * b)
+
+
+def vocal_distance(candidate, reference):
+    """Symmetric normalized RMSE. Zero means the two waveforms coincide."""
+    a, b, ea, eb = _aligned_energies(candidate, reference)
     if ea < 1e-10 and eb < 1e-10:
         return None
     return float(np.sqrt(np.mean((a - b) ** 2) / (0.5 * (ea + eb) + 1e-12)))
+
+
+@dataclass(frozen=True)
+class VocalDistanceComponents:
+    level_squared: float
+    shape_squared: float
+    level_db: float
+    unit_distance: float
+
+
+def vocal_distance_components(candidate, reference):
+    """Split squared vocal distance into contributions from RMS level and waveform shape.
+
+    level_squared + shape_squared equals vocal_distance(candidate, reference) ** 2.
+    level_db measures candidate RMS relative to reference RMS. unit_distance is
+    the RMSE after dividing each waveform by its own RMS. Both channels share
+    one RMS per stem. The split requires both mean energies to reach 1e-10.
+    """
+    a, b, ea, eb = _aligned_energies(candidate, reference)
+    if min(ea, eb) < 1e-10:
+        return None
+    rms_a, rms_b = math.sqrt(ea), math.sqrt(eb)
+    denominator = 0.5 * (ea + eb) + 1e-12
+    unit_mse = float(np.mean((a / rms_a - b / rms_b) ** 2))
+    return VocalDistanceComponents(
+        level_squared=float((rms_a - rms_b) ** 2 / denominator),
+        shape_squared=float(rms_a * rms_b * unit_mse / denominator),
+        level_db=20 * math.log10(rms_a / rms_b),
+        unit_distance=math.sqrt(unit_mse),
+    )
 
 
 def matched_vocal_distance(target_pq, blend_pq, distances):
