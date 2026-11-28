@@ -6,6 +6,9 @@ Example (use the VAE directory and learned adapter from your training run):
       --vocal vocals.wav --output restored.wav
 
 Omit --vocal to extract it with HTDemucs (pip install '.[separation]').
+To check how the same adapter uses its vocal input, render again with
+--vocal-input silent or --vocal-input half-shift. The half shift rolls both
+channels by half the track length before the track is split into windows.
 """
 
 import argparse
@@ -74,6 +77,20 @@ def render_track(model, latents, mix, vocal, labels, *, strength=0.5):
     return output[:, :mix.shape[-1]]
 
 
+def prepare_vocal_input(mix, path=None, *, mode="aligned", device="cpu"):
+    """Build the vocal condition on the full track, before decoder windowing."""
+    if mode == "silent":
+        return torch.zeros_like(mix)
+    if mode not in ("aligned", "half-shift"):
+        raise ValueError("Choose aligned, silent or half-shift for the vocal input")
+    stem = read_stereo(path) if path is not None else separate_vocal(mix, device)
+    if stem.shape != mix.shape:
+        raise ValueError("The vocal stem must start and end with the degraded mix")
+    if mode == "half-shift":
+        return torch.roll(stem, stem.shape[-1] // 2, dims=-1)
+    return stem
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mix", required=True, type=Path, help="Degraded 44.1 kHz stereo audio")
@@ -82,6 +99,8 @@ def main():
     parser.add_argument("--adapter", type=Path, help="Learned adapter weights (.safetensors or original .pt)")
     parser.add_argument("--labels", nargs="+", choices=DEGRADATIONS)
     parser.add_argument("--vocal", type=Path, help="Optional aligned vocal extracted from the degraded mix")
+    parser.add_argument("--vocal-input", choices=("aligned", "silent", "half-shift"), default="aligned",
+                        help="Vocal condition for the same trained adapter. Silent skips separation.")
     parser.add_argument("--strength", type=float, default=0.5)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--output", required=True, type=Path)
@@ -106,7 +125,7 @@ def main():
         if vocal_mode == "null":
             vocal = torch.zeros_like(mix)
         else:
-            vocal = read_stereo(args.vocal) if args.vocal else separate_vocal(mix, args.device)
+            vocal = prepare_vocal_input(mix, args.vocal, mode=args.vocal_input, device=args.device)
     wave = render_track(model, latents, mix, vocal, labels, strength=args.strength)
     sf.write(args.output, wave.T.numpy(), SAMPLE_RATE, format="WAV", subtype="FLOAT")
 
