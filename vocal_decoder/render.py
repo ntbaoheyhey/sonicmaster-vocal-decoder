@@ -9,9 +9,12 @@ Omit --vocal to extract it with HTDemucs (pip install '.[separation]').
 To check how the same adapter uses its vocal input, render again with
 --vocal-input silent or --vocal-input half-shift. The half shift rolls both
 channels by half the track length before the track is split into windows.
+Use --vocal-gain -1 to reverse the polarity of the conditioning stem, or
+--vocal-gain 0.5 to halve its amplitude at the same adapter strength.
 """
 
 import argparse
+import math
 from pathlib import Path
 
 from diffusers import AutoencoderOobleck
@@ -77,17 +80,23 @@ def render_track(model, latents, mix, vocal, labels, *, strength=0.5):
     return output[:, :mix.shape[-1]]
 
 
-def prepare_vocal_input(mix, path=None, *, mode="aligned", device="cpu"):
+def prepare_vocal_input(mix, path=None, *, mode="aligned", device="cpu", gain=1.0):
     """Build the vocal condition on the full track, before decoder windowing."""
-    if mode == "silent":
-        return torch.zeros_like(mix)
-    if mode not in ("aligned", "half-shift"):
+    if mode not in ("aligned", "silent", "half-shift"):
         raise ValueError("Choose aligned, silent or half-shift for the vocal input")
+    if not math.isfinite(gain):
+        raise ValueError("Vocal gain must be finite")
+    if mode == "silent" or gain == 0:
+        return torch.zeros_like(mix)
     stem = read_stereo(path) if path is not None else separate_vocal(mix, device)
     if stem.shape != mix.shape:
         raise ValueError("The vocal stem must start and end with the degraded mix")
     if mode == "half-shift":
-        return torch.roll(stem, stem.shape[-1] // 2, dims=-1)
+        stem = torch.roll(stem, stem.shape[-1] // 2, dims=-1)
+    if gain != 1:
+        stem = stem * gain
+        if not torch.isfinite(stem).all():
+            raise ValueError("Vocal gain produced samples outside the finite range")
     return stem
 
 
@@ -101,10 +110,14 @@ def main():
     parser.add_argument("--vocal", type=Path, help="Optional aligned vocal extracted from the degraded mix")
     parser.add_argument("--vocal-input", choices=("aligned", "silent", "half-shift"), default="aligned",
                         help="Vocal condition for the same trained adapter. Silent skips separation.")
+    parser.add_argument("--vocal-gain", type=float, default=1.0,
+                        help="Linear amplitude multiplier on the vocal condition. Zero supplies silence and skips separation.")
     parser.add_argument("--strength", type=float, default=0.5)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    if not math.isfinite(args.vocal_gain):
+        parser.error("--vocal-gain must be finite")
     if not 0 <= args.strength <= 1:
         parser.error("--strength must be in [0, 1]")
     if args.strength and not args.adapter:
@@ -125,7 +138,7 @@ def main():
         if vocal_mode == "null":
             vocal = torch.zeros_like(mix)
         else:
-            vocal = prepare_vocal_input(mix, args.vocal, mode=args.vocal_input, device=args.device)
+            vocal = prepare_vocal_input(mix, args.vocal, mode=args.vocal_input, device=args.device, gain=args.vocal_gain)
     wave = render_track(model, latents, mix, vocal, labels, strength=args.strength)
     sf.write(args.output, wave.T.numpy(), SAMPLE_RATE, format="WAV", subtype="FLOAT")
 
