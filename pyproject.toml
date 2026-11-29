@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 separation = ["demucs==4.0.1"]
 filter = ["scipy>=1.10,<2"]
+evaluation = ["audiobox-aesthetics==0.0.4", "torchaudio>=2.6,<3"]
 prediction = [
     "transformers==4.44.0",
     "datasets==2.21.0",

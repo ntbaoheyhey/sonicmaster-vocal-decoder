@@ -19,6 +19,10 @@ def blend(degraded, restored, ratio):
     restored = np.asarray(restored, dtype=np.float64)
     if degraded.shape != restored.shape or not 0 <= ratio <= 1:
         raise ValueError("Use aligned, equally shaped waves and a ratio in [0, 1]")
+    if ratio == 0:
+        return restored.astype(np.float32)
+    if ratio == 1:
+        return degraded.astype(np.float32)
     return ((1 - ratio) * restored + ratio * degraded).astype(np.float32)
 
 
